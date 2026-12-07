@@ -6,7 +6,7 @@ POST /auth/reset-password   - reset with a single-use token
 GET  /auth/me               - the current user
 """
 import hashlib
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import bcrypt
 import jwt
@@ -48,7 +48,7 @@ def create_token(email: str) -> str:
     payload = {
         "sub": email,
         "purpose": "auth",
-        "exp": datetime.utcnow() + timedelta(days=TOKEN_TTL_DAYS),
+        "exp": datetime.now(timezone.utc) + timedelta(days=TOKEN_TTL_DAYS),
     }
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 
@@ -72,7 +72,7 @@ def create_reset_token(email: str, password_hash: str | None) -> str:
         "sub": email,
         "purpose": "reset",
         "pwh": _password_fingerprint(password_hash),
-        "exp": datetime.utcnow() + timedelta(minutes=RESET_TOKEN_TTL_MINUTES),
+        "exp": datetime.now(timezone.utc) + timedelta(minutes=RESET_TOKEN_TTL_MINUTES),
     }
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 
