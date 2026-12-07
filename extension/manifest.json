@@ -8,13 +8,11 @@
     "storage",
     "notifications",
     "alarms",
-    "contextMenus",
     "tabs",
     "scripting"
   ],
   "host_permissions": [
     "https://mail.google.com/*",
-    "https://outlook.live.com/*",
     "http://localhost/*"
   ],
   "icons": {
@@ -33,8 +31,7 @@
   "content_scripts": [
     {
       "matches": [
-        "https://mail.google.com/*",
-        "https://outlook.live.com/*"
+        "https://mail.google.com/*"
       ],
       "js": ["content.js"],
       "css": ["styles.css"],
@@ -53,7 +50,7 @@
         "fonts/rubik-hebrew.woff2",
         "fonts/rubik-latin.woff2"
       ],
-      "matches": ["https://mail.google.com/*", "https://outlook.live.com/*"]
+      "matches": ["https://mail.google.com/*"]
     }
   ]
 }

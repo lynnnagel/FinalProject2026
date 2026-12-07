@@ -32,23 +32,6 @@ chrome.runtime.onInstalled.addListener((details) => {
 
 // Message handler from content scripts
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-  if (request.action === 'scanEmail') {
-    handleEmailScan(request.data)
-      .then(result => sendResponse({ success: true, data: result }))
-      .catch(error => sendResponse({ success: false, error: error.message }));
-    return true; // Keep channel open for async response
-  }
-
-  if (request.action === 'updateStats') {
-    updateStats(request.data);
-    sendResponse({ success: true });
-  }
-
-  if (request.action === 'showNotification') {
-    showPhishingNotification(request.data);
-    sendResponse({ success: true });
-  }
-
   if (request.action === 'getSettings') {
     chrome.storage.local.get(['enabled', 'guardianMode', 'autoScan'], (settings) => {
       sendResponse(settings);
@@ -57,101 +40,9 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 });
 
-async function handleEmailScan(emailData) {
-  try {
-    const response = await fetch(`${API_URL}/scan`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(emailData)
-    });
-
-    if (!response.ok) {
-      throw new Error(`API Error: ${response.status}`);
-    }
-
-    const result = await response.json();
-
-    // Update stats
-    await updateStats({
-      scanned: true,
-      phishing: result.is_phishing,
-      riskScore: result.risk_score
-    });
-
-    // Show notification if high risk
-    if (result.risk_score >= 80) {
-      showPhishingNotification({
-        sender: emailData.sender,
-        subject: emailData.subject,
-        riskScore: result.risk_score
-      });
-    }
-
-    return result;
-  } catch (error) {
-    console.error('Background: Error scanning email:', error);
-    throw error;
-  }
-}
-
-async function updateStats(data) {
-  return new Promise((resolve) => {
-    chrome.storage.local.get(['stats'], (result) => {
-      const stats = result.stats || {
-        totalScanned: 0,
-        phishingBlocked: 0,
-        riskScore: 0
-      };
-
-      if (data.scanned) {
-        stats.totalScanned += 1;
-      }
-
-      if (data.phishing) {
-        stats.phishingBlocked += 1;
-      }
-
-      if (data.riskScore !== undefined) {
-        // Calculate rolling average
-        stats.riskScore = Math.round(
-          (stats.riskScore * 0.8 + data.riskScore * 0.2)
-        );
-      }
-
-      chrome.storage.local.set({ stats }, () => {
-        resolve(stats);
-      });
-    });
-  });
-}
-
-function showPhishingNotification(data) {
-  chrome.notifications.create({
-    type: 'basic',
-    iconUrl: 'icons/icon128.png',
-    title: 'LURA — זוהה מייל פישינג',
-    message: `מייל חשוד מ-${data.sender}\nמדד סיכון: ${Math.round(data.riskScore)}%\nאל תלחץ על קישורים במייל זה.`,
-    priority: 2,
-    requireInteraction: true,
-    buttons: [
-      { title: 'הצג פרטים' },
-      { title: 'התעלם' }
-    ]
-  });
-}
-
-// Notification button clicks
-chrome.notifications.onButtonClicked.addListener((notificationId, buttonIndex) => {
-  if (buttonIndex === 0) {
-    // Show details - open popup
-    chrome.action.openPopup();
-  }
-  chrome.notifications.clear(notificationId);
-});
-
-// Badge updates based on risk
+// Badge updates based on risk. The bands match risk_levels.py on the server
+// (caution 42, phishing 70); the content script colours each email badge
+// from the server's own risk_level, so only this summary icon uses numbers.
 chrome.storage.onChanged.addListener((changes, namespace) => {
   if (namespace === 'local' && changes.stats) {
     const stats = changes.stats.newValue;
@@ -161,7 +52,7 @@ chrome.storage.onChanged.addListener((changes, namespace) => {
     if (riskScore >= 70) {
       chrome.action.setBadgeBackgroundColor({ color: '#ef4444' });
       chrome.action.setBadgeText({ text: '!' });
-    } else if (riskScore >= 40) {
+    } else if (riskScore >= 42) {
       chrome.action.setBadgeBackgroundColor({ color: '#f97316' });
       chrome.action.setBadgeText({ text: String(stats.phishingBlocked) });
     } else {
@@ -176,41 +67,27 @@ chrome.alarms.create('syncStats', { periodInMinutes: 30 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'syncStats') {
-    chrome.storage.local.get(['stats', 'userEmail'], async (data) => {
-      if (data.userEmail) {
-        try {
-          const response = await fetch(`${API_URL}/stats/${data.userEmail}`);
-          if (response.ok) {
-            const serverStats = await response.json();
-            chrome.storage.local.set({
-              stats: {
-                totalScanned: serverStats.total_scanned,
-                phishingBlocked: serverStats.phishing_blocked,
-                riskScore: serverStats.risk_score
-              }
-            });
-            console.log('Stats synced with server');
-          }
-        } catch (error) {
-          console.error('Failed to sync stats:', error);
+    // /stats needs the sign-in token, same as the popup. Without a token
+    // there is nothing to sync, so skip instead of getting a 401.
+    chrome.storage.local.get(['lura_token', 'lura_email'], async (data) => {
+      if (!data.lura_token || !data.lura_email) return;
+      try {
+        const response = await fetch(`${API_URL}/stats/${encodeURIComponent(data.lura_email)}`, {
+          headers: { Authorization: `Bearer ${data.lura_token}` },
+        });
+        if (response.ok) {
+          const serverStats = await response.json();
+          chrome.storage.local.set({
+            stats: {
+              totalScanned: serverStats.total_scanned,
+              phishingBlocked: serverStats.phishing_blocked,
+              riskScore: serverStats.risk_score
+            }
+          });
         }
+      } catch (error) {
+        console.error('Failed to sync stats:', error);
       }
-    });
-  }
-});
-
-// Context menu for manual scan
-chrome.contextMenus.create({
-  id: 'scanEmail',
-  title: 'סרוק מייל זה עם LURA',
-  contexts: ['selection']
-});
-
-chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId === 'scanEmail') {
-    chrome.tabs.sendMessage(tab.id, {
-      action: 'scanSelected',
-      text: info.selectionText
     });
   }
 });
