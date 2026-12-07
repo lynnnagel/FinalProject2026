@@ -90,8 +90,10 @@ Each engine produces an independent 0–100 score. They are combined as
 score = max( bert × damping + 0.5 × rules ,  rules )
 ```
 
-so either engine can reach 100 on its own — rules that identify a clear
-impersonation do not need the model's agreement, and the reverse holds too.
+so the rules can reach 100 on their own — rules that identify a clear
+impersonation do not need the model's agreement. BERT can classify a message
+as phishing on its own too, but without support from the rules (a rule score
+under 15) its score stops at 83, the top of the suspicious band (see below).
 Agreement between them raises confidence rather than averaging it away.
 
 `damping` (0.25) applies only when the mail was genuinely sent from a known
@@ -101,14 +103,17 @@ training corpora contain almost no legitimate account or security mail, so
 BERT scores a subscription renewal notice and a user-requested password reset
 at 99.99 — the same as real phishing.
 
-A second damping covers a different failure. The training corpora label spam
-and phishing as one class, so the model does not separate them: it scores a
-retail advertisement at 99.99, the same as a request for card details. LURA
-detects phishing, not spam — an irritating advertisement is not a threat, and
-flagging it as danger costs the user's trust in every other alert. Mail is
-damped when it carries positive evidence of the marketing category — an
-unsubscribe link, an `(AD)` marker, offer vocabulary — and no request for
-credentials, so a prize scam dressed as a promotion still scores full.
+A second damping (0.10) covers genuine operational mail — an order
+confirmation, a shipping notice, a receipt. The model flags these nearly every
+time, because the training data holds almost no legitimate commercial mail.
+It applies only when all four hold: the sender is a recognised company, the
+text uses operational vocabulary, nothing asks for credentials or threatens
+the account, and every link points to the sender's own domain or a known brand.
+
+A damping for marketing mail (an unsubscribe link, an `(AD)` marker, offer
+vocabulary) was also built and measured, and then removed: it needed no
+verified sender, and it cost 488 missed phishing emails to save 2 false
+alarms. `ML/ablation.py` keeps the comparison reproducible.
 
 A third damping is the user's own. LURA knows large brands, but an inbox is full of
 addresses no list contains — a local business, a teacher, a supplier. For those there is
@@ -207,14 +212,25 @@ built specifically for this project.
 
 ## Installation
 
-### 1. Install dependencies
+### 1. Get the data files
+
+The datasets in `backend/ML/data/` are stored with [Git LFS](https://git-lfs.com).
+Without it, a clone holds small pointer files instead of the CSVs, and
+training or evaluation will fail.
+
+```bash
+git lfs install
+git lfs pull
+```
+
+### 2. Install dependencies
 
 ```bash
 cd backend
 pip install -r requirements.txt
 ```
 
-### 2. Configure environment variables
+### 3. Configure environment variables
 
 `backend/.env` is excluded from the repository because it holds secrets.
 Create it from the template:
@@ -233,7 +249,7 @@ Then set:
 
 Generate an App Password at https://myaccount.google.com/apppasswords
 
-### 3. Run the server
+### 4. Run the server
 
 ```bash
 cd backend
@@ -242,7 +258,7 @@ uvicorn server:app --reload --port 8000
 
 API docs are then available at http://localhost:8000/docs
 
-### 4. Load the extension
+### 5. Load the extension
 
 Open `chrome://extensions` → enable **Developer mode** → **Load unpacked** →
 select the `extension/` directory.
@@ -305,10 +321,13 @@ pytest -v
 | File | Tests | Covers |
 |---|---:|---|
 | `test_api.py` | 53 | Every endpoint: scanning, auth, stats, guardian. Status codes, response shape, caching, and the rescan rules |
-| `test_detector.py` | 33 | The rule engine — each of the nine checks, and the damping conditions |
+| `test_detector.py` | 36 | The rule engine — each of the nine checks, and the damping conditions |
 | `test_trusted_senders.py` | 18 | The known-sender list, including the refusal to trust an address the rules found impersonation in |
 | `test_models.py` | 10 | ORM models and their constraints |
-| `test_javascript.py` | 4 | Static checks over the extension's content script |
+| `test_javascript.py` | 26 | Static checks over the extension's content script |
+
+Separately, `e2e/` holds 4 browser tests (Playwright) for the sign-in flow. They
+run against a running server rather than in CI — see [e2e/README.md](e2e/README.md).
 
 Fixtures live in `tests/conftest.py`. Every test runs against an in-memory
 SQLite database created and dropped around it, so no test can see what another
